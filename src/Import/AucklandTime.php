@@ -10,8 +10,8 @@ use DateTimeZone;
 
 final class AucklandTime
 {
-    private const string PATTERN = '/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2})?(Z|[+-]\d{2}:?\d{2})?$/';
-    private const string LOCAL_FORMAT = 'Y-m-d\TH:i:s';
+    private const string PATTERN = '/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?:(:\d{2})(?:\.(\d{1,6}))?)?(Z|[+-]\d{2}:?\d{2})?$/';
+    private const string LOCAL_FORMAT = 'Y-m-d\TH:i:s.u';
 
     /**
      * @return DateTimeImmutable|null the time in UTC, or null when it is not one exact moment in Auckland
@@ -22,10 +22,11 @@ final class AucklandTime
             return null;
         }
 
-        $local = $parts[1] . ($parts[2] ?? ':00');
-        $time = $parts[3] === null
+        // PostgreSQL stores 6 digits after the dot, so ".5" becomes ".500000".
+        $local = $parts[1] . ($parts[2] ?? ':00') . '.' . str_pad($parts[3] ?? '', 6, '0');
+        $time = $parts[4] === null
             ? self::withoutOffset($local)
-            : self::withOffset($local, $parts[3]);
+            : self::withOffset($local, $parts[4]);
 
         return $time?->setTimezone(new DateTimeZone('UTC'));
     }

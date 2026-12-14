@@ -48,4 +48,26 @@ final class AucklandTimeTest extends TestCase
         yield 'other date order' => ['01/02/2027 09:00', null];
         yield 'not a date' => ['banana', null];
     }
+
+    #[DataProvider('fractions')]
+    public function testKeepsFractionsOfASecond(string $input, ?string $expectedUtc): void
+    {
+        self::assertSame($expectedUtc, AucklandTime::toUtc($input)?->format('Y-m-d H:i:s.u e'));
+    }
+
+    /**
+     * @return iterable<string, array{string, ?string}>
+     */
+    public static function fractions(): iterable
+    {
+        yield 'no fraction' => ['2027-02-01T09:00:00', '2027-01-31 20:00:00.000000 UTC'];
+        yield '3 digits' => ['2027-02-01T09:00:00.500', '2027-01-31 20:00:00.500000 UTC'];
+        yield '6 digits' => ['2027-02-01T09:00:00.123456', '2027-01-31 20:00:00.123456 UTC'];
+        yield 'with offset' => ['2027-02-01T09:00:00.500+13:00', '2027-01-31 20:00:00.500000 UTC'];
+        yield '7 digits: PostgreSQL would round it' => ['2027-02-01T09:00:00.1234567', null];
+        yield 'dot without digits' => ['2027-02-01T09:00:00.', null];
+        yield 'fraction without seconds' => ['2027-02-01T09:00.500', null];
+        yield 'time does not exist' => ['2026-09-27T02:30:00.500', null];
+        yield 'time happens twice' => ['2027-04-04T02:59:59.999', null];
+    }
 }
