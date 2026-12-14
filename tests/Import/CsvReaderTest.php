@@ -94,7 +94,7 @@ final class CsvReaderTest extends TestCase
         $rows = $this->rows(self::HEADER . "\r\njane,\"two\r\nlines\"\r\n\r\n   \r\nbob,x\r\namy,y\r\n");
 
         self::assertSame(
-            [[1, 1, 'jane'], [2, 5, 'bob'], [3, 6, 'amy']],
+            [[1, 2, 'jane'], [2, 6, 'bob'], [3, 7, 'amy']],
             array_map(static fn (RawRow $row): array => [$row->line, $row->fileLine, $row->fields[0]], $rows),
         );
     }
@@ -111,6 +111,14 @@ final class CsvReaderTest extends TestCase
 
         self::assertSame([], $row->errors);
         self::assertSame('jane@example.com', $row->email);
+    }
+
+    public function testCountsEveryFileLineBeforeTheFirstRow(): void
+    {
+        // Line 1 is blank, and the header covers lines 2 and 3.
+        $rows = $this->rows("\n" . self::HEADER . ",\"two\nlines\"\njane,x\n");
+
+        self::assertSame([1, 4], [$rows[0]->line, $rows[0]->fileLine]);
     }
 
     public function testKeepsALineWithOnlyCommasAsARow(): void

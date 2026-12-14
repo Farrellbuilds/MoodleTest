@@ -33,6 +33,9 @@ final class CsvReader
 
     private int $size;
 
+    /** The line of the file where the next record starts, as a text editor counts it. */
+    private int $nextFileLine = 1;
+
     public function __construct(string $path)
     {
         if (!is_file($path)) {
@@ -57,7 +60,7 @@ final class CsvReader
     public function rows(): Generator
     {
         $line = 1;
-        $fileLine = 1;
+        $fileLine = $this->nextFileLine;
 
         while (($fields = $this->readRecord("row $line")) !== null) {
             if (!self::isBlank($fields)) {
@@ -65,8 +68,7 @@ final class CsvReader
                 $line++;
             }
 
-            // A quoted value can contain line breaks, so one row can cover several lines.
-            $fileLine += 1 + substr_count(implode('', $fields), "\n");
+            $fileLine = $this->nextFileLine;
         }
     }
 
@@ -136,6 +138,9 @@ final class CsvReader
         if (str_contains(implode('', $fields), "\0")) {
             throw new ImportFileException("$where: the file contains a NUL byte, so it is not a text file");
         }
+
+        // A quoted value can contain line breaks, so one record can cover several lines.
+        $this->nextFileLine += 1 + substr_count(implode('', $fields), "\n");
 
         return $fields;
     }
