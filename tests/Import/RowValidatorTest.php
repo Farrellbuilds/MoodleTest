@@ -46,6 +46,18 @@ final class RowValidatorTest extends TestCase
         self::assertSame('2026-02-28T20:00:00+00:00', $row->startsAt?->format('c'));
     }
 
+    public function testRemovesNbspAroundEveryValue(): void
+    {
+        $withNbsp = array_map(static fn (string $value): string => "\u{00A0}$value\u{00A0}", self::VALID);
+
+        self::assertSame([], self::check($withNbsp)->errors);
+    }
+
+    public function testTurnsNbspInsideAValueIntoANormalSpace(): void
+    {
+        self::assertSame('MATH 101', self::check(['course_code' => "MATH\u{00A0}101"])->courseCode);
+    }
+
     public function testAcceptsAnEndEqualToTheStart(): void
     {
         self::assertTrue(self::check(['ends_at' => self::VALID['starts_at']])->isValid());
@@ -77,6 +89,10 @@ final class RowValidatorTest extends TestCase
                 'invalid_email: email "a b@example.com" is not valid',
                 'bad_date: starts_at "banana" is not a valid Auckland date and time',
             ],
+        ];
+        yield 'NBSP inside an email is not removed' => [
+            ['email' => "jane\u{00A0}doe@example.com"],
+            ['invalid_email: email "jane doe@example.com" is not valid'],
         ];
         yield 'missing field comes before invalid email' => [
             ['email' => 'a b@example.com', 'last_name' => ' '],

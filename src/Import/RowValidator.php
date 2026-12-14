@@ -86,7 +86,7 @@ final class RowValidator
             'first_name', 'last_name' => Normaliser::name($rawValue),
             'course_code' => Normaliser::courseCode($rawValue),
             'role', 'status' => Normaliser::keyword($rawValue),
-            default => mb_trim($rawValue),
+            default => Normaliser::spaces($rawValue),
         };
 
         if ($value === '') {

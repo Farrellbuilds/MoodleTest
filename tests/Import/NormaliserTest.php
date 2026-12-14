@@ -48,6 +48,7 @@ final class NormaliserTest extends TestCase
     #[TestWith(['MATH101'])]
     #[TestWith(['math101'])]
     #[TestWith([' MATH101 '])]
+    #[TestWith(["MATH101\u{00A0}"])]
     public function testTreatsDifferentTypingAsTheSameCourse(string $input): void
     {
         self::assertSame('MATH101', Normaliser::courseCode($input));

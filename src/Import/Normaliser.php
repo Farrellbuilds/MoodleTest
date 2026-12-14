@@ -8,14 +8,22 @@ use Normalizer;
 
 final class Normaliser
 {
+    /**
+     * An NBSP looks like a normal space, so it is treated as one.
+     */
+    public static function spaces(string $value): string
+    {
+        return mb_trim(str_replace("\u{00A0}", ' ', $value));
+    }
+
     public static function email(string $value): string
     {
-        return mb_strtolower(mb_trim($value));
+        return mb_strtolower(self::spaces($value));
     }
 
     public static function courseCode(string $value): string
     {
-        return mb_strtoupper(mb_trim($value));
+        return mb_strtoupper(self::spaces($value));
     }
 
     /**
@@ -23,7 +31,7 @@ final class Normaliser
      */
     public static function keyword(string $value): string
     {
-        return mb_strtolower(mb_trim($value));
+        return mb_strtolower(self::spaces($value));
     }
 
     public static function name(string $value): string
