@@ -1,0 +1,4 @@
+# Linux line endings for code, so scripts run inside the containers.
+* text=auto eol=lf
+# CSV files are test data: keep their bytes exactly as they are.
+*.csv -text
