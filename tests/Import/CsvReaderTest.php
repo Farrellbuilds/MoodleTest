@@ -96,6 +96,16 @@ final class CsvReaderTest extends TestCase
         );
     }
 
+    public function testKeepsALineWithOnlyCommasAsARow(): void
+    {
+        $rows = $this->rows(self::HEADER . "\njane,x\n,,,,,,,,,\nbob,x\n");
+
+        self::assertSame(
+            [[1, 'jane'], [2, ''], [3, 'bob']],
+            array_map(static fn (RawRow $row): array => [$row->line, $row->fields[0]], $rows),
+        );
+    }
+
     private function reader(string $content): CsvReader
     {
         file_put_contents($this->path, $content);
