@@ -38,6 +38,14 @@ final class CreateSchemaTest extends DatabaseTestCase
         self::assertSame("Missing environment variable: DB_HOST\n", $stderr);
     }
 
+    public function testSuggestsTheRightCommandForAnUnknownOne(): void
+    {
+        [$exitCode, $stderr] = $this->runSync(['banana'], self::testEnv());
+
+        self::assertSame(1, $exitCode);
+        self::assertSame("Unknown command: banana. Try: create-schema\n", $stderr);
+    }
+
     /**
      * @param list<string> $arguments
      * @param array<string, string> $env

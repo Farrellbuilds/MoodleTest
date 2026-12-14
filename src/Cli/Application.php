@@ -23,7 +23,7 @@ final class Application
             return match ($arguments[0] ?? null) {
                 'create-schema' => $this->createSchema($env),
                 null => $this->fail('No command given. Usage: php bin/sync create-schema'),
-                default => $this->fail("Unknown command: {$arguments[0]}"),
+                default => $this->fail("Unknown command: {$arguments[0]}. Try: create-schema"),
             };
         } catch (PDOException $e) {
             return $this->fail('Database error: ' . $e->getMessage());
