@@ -7,6 +7,8 @@ namespace App\Tests\Import;
 use App\Import\CsvReader;
 use App\Import\ImportFileException;
 use App\Import\RawRow;
+use App\Import\RowValidator;
+use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -52,6 +54,7 @@ final class CsvReaderTest extends TestCase
 
         yield 'empty file' => ['', 'The file is empty.'];
         yield 'renamed column' => [str_replace('email', 'e-mail', $header), 'missing column: email'];
+        yield 'required column without a name' => [str_replace('role', '', $header), 'missing column: role'];
         yield 'duplicate column' => ["$header, Email ", 'duplicate column: email'];
         yield 'open quote' => ["$header\na,b\njane,\"Moved\nbob,c\n", 'row 2: a quote is opened but never closed'];
         yield 'open quote at the very end' => ["$header\njane,\"", 'row 1: a quote is opened but never closed'];
@@ -94,6 +97,20 @@ final class CsvReaderTest extends TestCase
             [[1, 1, 'jane'], [2, 5, 'bob'], [3, 6, 'amy']],
             array_map(static fn (RawRow $row): array => [$row->line, $row->fileLine, $row->fields[0]], $rows),
         );
+    }
+
+    public function testIgnoresExtraColumnsWithoutAName(): void
+    {
+        $reader = $this->reader(
+            self::HEADER . ",,\n"
+            . 'jane@example.com,Jane,Doe,MATH101,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,'
+            . "2026-02-11T08:00:00,,extra,text\n",
+        );
+        $validator = new RowValidator($reader->header, new DateTimeImmutable('2026-12-15'));
+        $row = $validator->check(iterator_to_array($reader->rows(), false)[0]);
+
+        self::assertSame([], $row->errors);
+        self::assertSame('jane@example.com', $row->email);
     }
 
     public function testKeepsALineWithOnlyCommasAsARow(): void
