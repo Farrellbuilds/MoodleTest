@@ -73,11 +73,19 @@ final class Application
                 fwrite(STDERR, $message . "\n");
             });
 
+        // Each fwrite to STDOUT goes straight to the system, and one write per row is slow on some
+        // disks: 200k rows of JSON into a Docker Desktop folder on Windows took 59 s instead of 15 s.
+        // php://output goes through PHP's output buffer, which sends the rows in 64 KB pieces.
+        $out = fopen('php://output', 'w');
+        ob_start(null, 65536);
+
         if ($options->format === 'json') {
-            JsonOutput::write(STDOUT, $result->staging);
+            JsonOutput::write($out, $result->staging);
         } else {
-            TextOutput::write(STDOUT, $result);
+            TextOutput::write($out, $result);
         }
+
+        ob_end_flush();
 
         if ($rejects !== null) {
             RejectsWriter::write($rejects, $result->header, $result->staging->rows());
