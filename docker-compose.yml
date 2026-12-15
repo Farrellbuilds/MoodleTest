@@ -51,6 +51,11 @@ services:
       - ./:/app
       # Linux packages stay in the container, apart from any installed on the host.
       - web_node_modules:/app/web/node_modules
+    environment:
+      # Vite passes the page's /api/... requests on to this address.
+      API_URL: http://api:8000
+    depends_on:
+      - api
     ports:
       - "${WEB_HOST_PORT:-5173}:5173"
     command: ["sh", "-c", "npm ci && exec npm run dev"]
