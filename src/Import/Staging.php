@@ -27,9 +27,34 @@ final class Staging
         'starts_at', 'ends_at', 'status', 'source_updated_at',
     ];
 
+    /**
+     * The stored enrolments that the file removes (D11): those in a course the file mentions
+     * that are not in the file, apart from those that a pause keeps (D11e).
+     * compareWithDatabase() saves them in the removal table; removals() lists that table,
+     * and removeMissing() deletes what it lists.
+     */
+    private const string TO_REMOVE = <<<'SQL'
+        stored.course_code IN (SELECT course_code FROM staging)
+        -- Any row of the file keeps its enrolment, even a skipped one (D11c).
+        AND NOT EXISTS (
+            SELECT 1 FROM staging
+            WHERE staging.email = stored.email AND staging.course_code = stored.course_code
+        )
+        -- A broken row with neither email nor course stops every removal.
+        AND NOT EXISTS (SELECT 1 FROM not_imported WHERE email IS NULL AND course_code IS NULL)
+        AND stored.course_code NOT IN (
+            SELECT course_code FROM not_imported WHERE course_code IS NOT NULL
+        )
+        AND stored.email NOT IN (
+            SELECT email FROM not_imported WHERE course_code IS NULL AND email IS NOT NULL
+        )
+        SQL;
+
     public function __construct(private readonly PDO $pdo)
     {
-        $this->pdo->exec('DROP TABLE IF EXISTS pg_temp.staging');
+        // CASCADE also drops the view below, which depends on the table.
+        $this->pdo->exec('DROP TABLE IF EXISTS pg_temp.staging CASCADE');
+        $this->pdo->exec('DROP TABLE IF EXISTS pg_temp.removal');
         $this->pdo->exec(<<<'SQL'
             CREATE TEMPORARY TABLE staging (
                 line              integer PRIMARY KEY,
@@ -48,6 +73,25 @@ final class Staging
                 ends_at           timestamptz,
                 status            text,
                 source_updated_at timestamptz
+            )
+            SQL);
+
+        // The rows that could not be imported: they failed validation or are a conflict.
+        // These are the rows that pause removals.
+        $this->pdo->exec(<<<'SQL'
+            CREATE TEMPORARY VIEW not_imported AS
+            SELECT line, email, course_code
+            FROM staging
+            WHERE errors <> '[]' OR action = 'conflict'
+            SQL);
+
+        // The stored enrolments this file removes. Kept in a table, so they can still be
+        // listed after the import has deleted them.
+        $this->pdo->exec(<<<'SQL'
+            CREATE TEMPORARY TABLE removal (
+                course_code text,
+                email       text,
+                PRIMARY KEY (course_code, email)
             )
             SQL);
     }
@@ -122,7 +166,8 @@ final class Staging
     }
 
     /**
-     * Compares each remaining row with the stored enrolment of the same email and course (D8).
+     * Compares each remaining row with the stored enrolment of the same email and course (D8),
+     * and finds the stored enrolments that the file removes (D11).
      *
      * @return bool false when the enrolments table does not exist yet; every row is then a create
      */
@@ -183,7 +228,29 @@ final class Staging
 
         $this->markRemainingAsCreate();
 
+        $this->pdo->exec(
+            'INSERT INTO removal SELECT stored.course_code, stored.email FROM enrolments AS stored WHERE '
+            . self::TO_REMOVE,
+        );
+
         return true;
+    }
+
+    /**
+     * How many rows got each action, in the order of the Action enum. Actions no row got are 0.
+     *
+     * @return array<string, int>
+     */
+    public function actionCounts(): array
+    {
+        $counts = array_fill_keys(array_map(static fn (Action $action): string => $action->value, Action::cases()), 0);
+        $found = $this->pdo->query('SELECT action, count(*) FROM staging GROUP BY action')->fetchAll(PDO::FETCH_KEY_PAIR);
+
+        foreach ($found as $action => $count) {
+            $counts[$action] = (int) $count;
+        }
+
+        return $counts;
     }
 
     /**
@@ -199,9 +266,8 @@ final class Staging
             FROM (
                 -- With a known course, the course is paused, so the email does not matter.
                 SELECT line, course_code, CASE WHEN course_code IS NULL THEN email END AS person
-                FROM staging
-                WHERE errors <> '[]' OR action = 'conflict'
-            ) AS not_imported
+                FROM not_imported
+            ) AS paused
             GROUP BY course_code, person
             ORDER BY course_code IS NULL AND person IS NOT NULL, course_code NULLS FIRST, person
             SQL)->fetchAll(PDO::FETCH_ASSOC);
@@ -218,40 +284,17 @@ final class Staging
 
     /**
      * Stored enrolments that are not in the file, in the courses the file mentions (D11),
-     * apart from those that a pause keeps.
+     * apart from those that a pause keeps. Empty until compareWithDatabase() has run.
      *
      * @return Generator<int, Removal>
      */
     public function removals(): Generator
     {
-        if (!$this->enrolmentsTableExists()) {
-            return;
-        }
-
         $page = $this->pdo->prepare(<<<'SQL'
-            WITH not_imported AS (
-                SELECT course_code, email
-                FROM staging
-                WHERE errors <> '[]' OR action = 'conflict'
-            )
-            SELECT stored.course_code, stored.email
-            FROM enrolments AS stored
-            WHERE stored.course_code IN (SELECT course_code FROM staging)
-              -- Any row of the file keeps its enrolment, even a skipped one (D11c).
-              AND NOT EXISTS (
-                  SELECT 1 FROM staging
-                  WHERE staging.email = stored.email AND staging.course_code = stored.course_code
-              )
-              -- A broken row with neither email nor course stops every removal.
-              AND NOT EXISTS (SELECT 1 FROM not_imported WHERE email IS NULL AND course_code IS NULL)
-              AND stored.course_code NOT IN (
-                  SELECT course_code FROM not_imported WHERE course_code IS NOT NULL
-              )
-              AND stored.email NOT IN (
-                  SELECT email FROM not_imported WHERE course_code IS NULL AND email IS NOT NULL
-              )
-              AND (stored.course_code, stored.email) > (?, ?)
-            ORDER BY stored.course_code, stored.email
+            SELECT course_code, email
+            FROM removal
+            WHERE (course_code, email) > (?, ?)
+            ORDER BY course_code, email
             LIMIT ?
             SQL);
         $last = ['', ''];
@@ -267,6 +310,51 @@ final class Staging
                 yield new Removal($record['email'], $record['course_code']);
             }
         } while ($found === self::BATCH_SIZE);
+    }
+
+    public function removalCount(): int
+    {
+        return (int) $this->pdo->query('SELECT count(*) FROM removal')->fetchColumn();
+    }
+
+    /**
+     * Writes the rows marked create or update to the enrolments table.
+     * Call it only after compareWithDatabase(), inside the import's lock.
+     */
+    public function saveRows(): void
+    {
+        $this->pdo->exec(<<<'SQL'
+            INSERT INTO enrolments AS stored
+                (email, first_name, last_name, course_code, role, starts_at, ends_at, status, source_updated_at)
+            SELECT email, first_name, last_name, course_code, role, starts_at, ends_at, status, source_updated_at
+            FROM staging
+            WHERE action IN ('create', 'update')
+            ON CONFLICT (email, course_code) DO UPDATE SET
+                first_name = EXCLUDED.first_name,
+                last_name = EXCLUDED.last_name,
+                role = EXCLUDED.role,
+                starts_at = EXCLUDED.starts_at,
+                ends_at = EXCLUDED.ends_at,
+                status = EXCLUDED.status,
+                source_updated_at = EXCLUDED.source_updated_at,
+                updated_at = now()
+            -- A second guard for the stale rule: even if the comparison above were out of date,
+            -- the database never replaces an enrolment with older data.
+            WHERE stored.source_updated_at <= EXCLUDED.source_updated_at
+            SQL);
+    }
+
+    /**
+     * Deletes the enrolments that removals() lists.
+     * Call it only after compareWithDatabase(), inside the import's lock.
+     */
+    public function removeMissing(): void
+    {
+        $this->pdo->exec(<<<'SQL'
+            DELETE FROM enrolments AS stored
+            USING removal
+            WHERE stored.course_code = removal.course_code AND stored.email = removal.email
+            SQL);
     }
 
     /**
@@ -293,7 +381,7 @@ final class Staging
                 $found++;
                 $lastLine = (int) $record['line'];
 
-                yield self::toStagedRow($record);
+                yield StagedRow::fromRecord($record);
             }
         } while ($found === self::BATCH_SIZE);
     }
@@ -359,34 +447,5 @@ final class Staging
     private static function time(?DateTimeImmutable $time): ?string
     {
         return $time?->format(self::TIME_FORMAT);
-    }
-
-    /**
-     * @param array<string, string|int|null> $record
-     */
-    private static function toStagedRow(array $record): StagedRow
-    {
-        /** @var list<array{reason: string, message: string}> $errors */
-        $errors = json_decode((string) $record['errors'], true, flags: JSON_THROW_ON_ERROR);
-        /** @var list<array{column: string, old: string, new: string}> $changes */
-        $changes = json_decode((string) $record['changes'], true, flags: JSON_THROW_ON_ERROR);
-        /** @var list<string> $rawFields */
-        $rawFields = json_decode((string) $record['raw_fields'], true, flags: JSON_THROW_ON_ERROR);
-
-        return new StagedRow(
-            line: (int) $record['line'],
-            fileLine: (int) $record['file_line'],
-            action: $record['action'] === null ? null : Action::from((string) $record['action']),
-            reason: $record['reason'] === null ? null : Reason::from((string) $record['reason']),
-            errors: array_map(
-                static fn (array $error): RowError => new RowError(Reason::from($error['reason']), $error['message']),
-                $errors,
-            ),
-            rawFields: $rawFields,
-            changes: array_map(
-                static fn (array $change): Change => new Change($change['column'], $change['old'], $change['new']),
-                $changes,
-            ),
-        );
     }
 }
