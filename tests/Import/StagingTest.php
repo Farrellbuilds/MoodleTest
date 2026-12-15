@@ -12,6 +12,7 @@ use App\Import\StagedRow;
 use App\Import\Staging;
 use App\Tests\DatabaseTestCase;
 use DateTimeImmutable;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 final class StagingTest extends DatabaseTestCase
 {
@@ -45,6 +46,100 @@ final class StagingTest extends DatabaseTestCase
         $lines = array_map(static fn (StagedRow $row): int => $row->line, iterator_to_array($staging->rows(), false));
 
         self::assertSame(range(1, 2500), $lines);
+    }
+
+    /**
+     * @param list<array{string, string, string, string}> $rows email, course, role, source_updated_at
+     * @param list<string> $expected "action / reason" for each row, or "pending" for a row that goes on to the database check
+     */
+    #[DataProvider('filesWithRepeats')]
+    public function testMarksConflictsAndDuplicatesInTheFile(array $rows, array $expected): void
+    {
+        $staging = new Staging($this->pdo);
+        $staging->load($this->checked($rows));
+        $staging->markRepeatsInFile();
+
+        $results = array_map(
+            static fn (StagedRow $row): string => $row->action === null
+                ? 'pending'
+                : "{$row->action->value} / {$row->reason?->value}",
+            iterator_to_array($staging->rows(), false),
+        );
+
+        self::assertSame($expected, $results);
+    }
+
+    /**
+     * @return iterable<string, array{list<array{string, string, string, string}>, list<string>}>
+     */
+    public static function filesWithRepeats(): iterable
+    {
+        $jane = 'jane@example.com';
+
+        yield 'two roles in one course' => [
+            [[$jane, 'MATH101', 'student', '2026-02-10T08:00:00'], [$jane, 'MATH101', 'teacher', '2026-02-10T08:00:00']],
+            ['conflict / role_conflict_in_file', 'conflict / role_conflict_in_file'],
+        ];
+        yield 'later row is older' => [
+            [[$jane, 'MATH101', 'student', '2026-02-10T08:00:00'], [$jane, 'MATH101', 'student', '2026-02-01T08:00:00']],
+            ['pending', 'skip / stale_source'],
+        ];
+        yield 'later row is newer: the first row still wins' => [
+            [[$jane, 'MATH101', 'student', '2026-02-10T08:00:00'], [$jane, 'MATH101', 'student', '2026-02-20T08:00:00']],
+            ['pending', 'skip / duplicate_in_file'],
+        ];
+        yield 'later row has the same date' => [
+            [[$jane, 'MATH101', 'student', '2026-02-10T08:00:00'], [$jane, 'MATH101', 'student', '2026-02-10T08:00:00']],
+            ['pending', 'skip / duplicate_in_file'],
+        ];
+        yield 'conflict comes before duplicate' => [
+            [
+                [$jane, 'MATH101', 'student', '2026-02-10T08:00:00'],
+                [$jane, 'MATH101', 'student', '2026-02-10T08:00:00'],
+                [$jane, 'MATH101', 'teacher', '2026-02-10T08:00:00'],
+            ],
+            ['conflict / role_conflict_in_file', 'conflict / role_conflict_in_file', 'conflict / role_conflict_in_file'],
+        ];
+        yield 'different courses' => [
+            [[$jane, 'MATH101', 'student', '2026-02-10T08:00:00'], [$jane, 'BIO150', 'teacher', '2026-02-10T08:00:00']],
+            ['pending', 'pending'],
+        ];
+        yield 'invalid row takes no part' => [
+            [['jane@@example.com', 'MATH101', 'teacher', '2026-02-10T08:00:00'], [$jane, 'MATH101', 'student', '2026-02-10T08:00:00']],
+            ['skip / invalid_email', 'pending'],
+        ];
+        yield 'email case does not matter' => [
+            [['JANE@example.com', 'MATH101', 'student', '2026-02-10T08:00:00'], [$jane, 'MATH101', 'student', '2026-02-10T08:00:00']],
+            ['pending', 'skip / duplicate_in_file'],
+        ];
+    }
+
+    public function testMarksTheSampleFile(): void
+    {
+        $reader = new CsvReader(__DIR__ . '/../../sample/enrolments_sample.csv');
+        $validator = new RowValidator($reader->header, new DateTimeImmutable('2026-12-15'));
+        $staging = new Staging($this->pdo);
+        $staging->load((static function () use ($reader, $validator): iterable {
+            foreach ($reader->rows() as $row) {
+                yield $validator->check($row);
+            }
+        })());
+        $staging->markRepeatsInFile();
+
+        $marked = [];
+
+        foreach ($staging->rows() as $row) {
+            if ($row->action !== null) {
+                $marked[$row->line] = "{$row->action->value} / {$row->reason?->value}";
+            }
+        }
+
+        self::assertSame([
+            5 => 'skip / invalid_email',
+            10 => 'skip / missing_field',
+            15 => 'conflict / role_conflict_in_file',
+            16 => 'conflict / role_conflict_in_file',
+        ], $marked);
     }
 
     public function testKeepsFractionsOfASecond(): void

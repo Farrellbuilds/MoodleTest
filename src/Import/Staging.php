@@ -78,6 +78,49 @@ final class Staging
     }
 
     /**
+     * Marks valid rows that repeat an enrolment (same email and course) in the same file.
+     * Rows that failed validation already have an action, so they take no part.
+     */
+    public function markRepeatsInFile(): void
+    {
+        // One person has one role per course. If the file gives two roles, we cannot tell
+        // which one is right, so every row of that enrolment is a conflict (D4).
+        $this->pdo->exec(<<<'SQL'
+            UPDATE staging
+            SET action = 'conflict', reason = 'role_conflict_in_file'
+            WHERE action IS NULL
+              AND (email, course_code) IN (
+                  SELECT email, course_code
+                  FROM staging
+                  WHERE action IS NULL
+                  GROUP BY email, course_code
+                  HAVING count(DISTINCT role) > 1
+              )
+            SQL);
+
+        // The first row of each enrolment wins. A later row is stale when it is older
+        // than the first one, and a duplicate in every other case (D3).
+        $this->pdo->exec(<<<'SQL'
+            UPDATE staging AS later
+            SET action = 'skip',
+                reason = CASE
+                    WHEN later.source_updated_at < first.source_updated_at THEN 'stale_source'
+                    ELSE 'duplicate_in_file'
+                END
+            FROM (
+                SELECT DISTINCT ON (email, course_code) email, course_code, line, source_updated_at
+                FROM staging
+                WHERE action IS NULL
+                ORDER BY email, course_code, line
+            ) AS first
+            WHERE later.action IS NULL
+              AND later.email = first.email
+              AND later.course_code = first.course_code
+              AND later.line > first.line
+            SQL);
+    }
+
+    /**
      * Reads the rows back in file order, one page at a time.
      *
      * @return Generator<int, StagedRow>
