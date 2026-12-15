@@ -36,6 +36,7 @@ final class Staging
                 file_line         integer NOT NULL,
                 raw_fields        jsonb   NOT NULL,
                 errors            jsonb   NOT NULL,
+                changes           jsonb   NOT NULL DEFAULT '[]',
                 action            text,
                 reason            text,
                 email             text,
@@ -121,6 +122,154 @@ final class Staging
     }
 
     /**
+     * Compares each remaining row with the stored enrolment of the same email and course (D8).
+     *
+     * @return bool false when the enrolments table does not exist yet; every row is then a create
+     */
+    public function compareWithDatabase(): bool
+    {
+        if (!$this->enrolmentsTableExists()) {
+            $this->markRemainingAsCreate();
+
+            return false;
+        }
+
+        // List what differs from the stored enrolment, in column order.
+        $this->pdo->exec(<<<'SQL'
+            UPDATE staging AS file
+            SET changes = (
+                SELECT coalesce(jsonb_agg(
+                    jsonb_build_object('column', value.name, 'old', value.old, 'new', value.new)
+                    ORDER BY value.position
+                ), '[]')
+                FROM (VALUES
+                    (1, 'first_name', stored.first_name, file.first_name),
+                    (2, 'last_name', stored.last_name, file.last_name),
+                    (3, 'role', stored.role, file.role),
+                    (4, 'starts_at', stored.starts_at::text, file.starts_at::text),
+                    (5, 'ends_at', stored.ends_at::text, file.ends_at::text),
+                    (6, 'status', stored.status, file.status),
+                    (7, 'source_updated_at', stored.source_updated_at::text, file.source_updated_at::text)
+                ) AS value (position, name, old, new)
+                WHERE value.old IS DISTINCT FROM value.new
+            )
+            FROM enrolments AS stored
+            WHERE file.action IS NULL
+              AND stored.email = file.email
+              AND stored.course_code = file.course_code
+            SQL);
+
+        // Older than the stored data: keep the stored data. Otherwise the file wins.
+        $this->pdo->exec(<<<'SQL'
+            UPDATE staging AS file
+            SET action = CASE
+                    WHEN file.source_updated_at < stored.source_updated_at THEN 'skip'
+                    WHEN file.changes = '[]' THEN 'unchanged'
+                    ELSE 'update'
+                END,
+                reason = CASE
+                    WHEN file.source_updated_at < stored.source_updated_at THEN 'stale_source'
+                    ELSE 'ok'
+                END,
+                changes = CASE
+                    WHEN file.source_updated_at < stored.source_updated_at THEN '[]'
+                    ELSE file.changes
+                END
+            FROM enrolments AS stored
+            WHERE file.action IS NULL
+              AND stored.email = file.email
+              AND stored.course_code = file.course_code
+            SQL);
+
+        $this->markRemainingAsCreate();
+
+        return true;
+    }
+
+    /**
+     * Rows that could not be imported stop removals, at the narrowest scope we know (D11e):
+     * the course when it is known, else the person when the email is valid, else the whole file.
+     *
+     * @return list<Pause> the whole file first, then courses, then people
+     */
+    public function pauses(): array
+    {
+        $records = $this->pdo->query(<<<'SQL'
+            SELECT course_code, person AS email, json_agg(line ORDER BY line) AS lines
+            FROM (
+                -- With a known course, the course is paused, so the email does not matter.
+                SELECT line, course_code, CASE WHEN course_code IS NULL THEN email END AS person
+                FROM staging
+                WHERE errors <> '[]' OR action = 'conflict'
+            ) AS not_imported
+            GROUP BY course_code, person
+            ORDER BY course_code IS NULL AND person IS NOT NULL, course_code NULLS FIRST, person
+            SQL)->fetchAll(PDO::FETCH_ASSOC);
+
+        return array_map(
+            static fn (array $record): Pause => new Pause(
+                $record['course_code'],
+                $record['email'],
+                json_decode((string) $record['lines'], true, flags: JSON_THROW_ON_ERROR),
+            ),
+            $records,
+        );
+    }
+
+    /**
+     * Stored enrolments that are not in the file, in the courses the file mentions (D11),
+     * apart from those that a pause keeps.
+     *
+     * @return Generator<int, Removal>
+     */
+    public function removals(): Generator
+    {
+        if (!$this->enrolmentsTableExists()) {
+            return;
+        }
+
+        $page = $this->pdo->prepare(<<<'SQL'
+            WITH not_imported AS (
+                SELECT course_code, email
+                FROM staging
+                WHERE errors <> '[]' OR action = 'conflict'
+            )
+            SELECT stored.course_code, stored.email
+            FROM enrolments AS stored
+            WHERE stored.course_code IN (SELECT course_code FROM staging)
+              -- Any row of the file keeps its enrolment, even a skipped one (D11c).
+              AND NOT EXISTS (
+                  SELECT 1 FROM staging
+                  WHERE staging.email = stored.email AND staging.course_code = stored.course_code
+              )
+              -- A broken row with neither email nor course stops every removal.
+              AND NOT EXISTS (SELECT 1 FROM not_imported WHERE email IS NULL AND course_code IS NULL)
+              AND stored.course_code NOT IN (
+                  SELECT course_code FROM not_imported WHERE course_code IS NOT NULL
+              )
+              AND stored.email NOT IN (
+                  SELECT email FROM not_imported WHERE course_code IS NULL AND email IS NOT NULL
+              )
+              AND (stored.course_code, stored.email) > (?, ?)
+            ORDER BY stored.course_code, stored.email
+            LIMIT ?
+            SQL);
+        $last = ['', ''];
+
+        do {
+            $page->execute([...$last, self::BATCH_SIZE]);
+            $found = 0;
+
+            while (($record = $page->fetch(PDO::FETCH_ASSOC)) !== false) {
+                $found++;
+                $last = [$record['course_code'], $record['email']];
+
+                yield new Removal($record['email'], $record['course_code']);
+            }
+        } while ($found === self::BATCH_SIZE);
+    }
+
+    /**
      * Reads the rows back in file order, one page at a time.
      *
      * @return Generator<int, StagedRow>
@@ -128,7 +277,7 @@ final class Staging
     public function rows(): Generator
     {
         $page = $this->pdo->prepare(<<<'SQL'
-            SELECT line, file_line, action, reason, errors, raw_fields
+            SELECT line, file_line, action, reason, errors, raw_fields, changes
             FROM staging
             WHERE line > ?
             ORDER BY line
@@ -147,6 +296,16 @@ final class Staging
                 yield self::toStagedRow($record);
             }
         } while ($found === self::BATCH_SIZE);
+    }
+
+    private function enrolmentsTableExists(): bool
+    {
+        return $this->pdo->query("SELECT to_regclass('enrolments') IS NOT NULL")->fetchColumn() === true;
+    }
+
+    private function markRemainingAsCreate(): void
+    {
+        $this->pdo->exec("UPDATE staging SET action = 'create', reason = 'ok' WHERE action IS NULL");
     }
 
     /**
@@ -209,6 +368,8 @@ final class Staging
     {
         /** @var list<array{reason: string, message: string}> $errors */
         $errors = json_decode((string) $record['errors'], true, flags: JSON_THROW_ON_ERROR);
+        /** @var list<array{column: string, old: string, new: string}> $changes */
+        $changes = json_decode((string) $record['changes'], true, flags: JSON_THROW_ON_ERROR);
         /** @var list<string> $rawFields */
         $rawFields = json_decode((string) $record['raw_fields'], true, flags: JSON_THROW_ON_ERROR);
 
@@ -222,6 +383,10 @@ final class Staging
                 $errors,
             ),
             rawFields: $rawFields,
+            changes: array_map(
+                static fn (array $change): Change => new Change($change['column'], $change['old'], $change['new']),
+                $changes,
+            ),
         );
     }
 }
