@@ -28,6 +28,7 @@ services:
       DB_NAME: ${DB_NAME:-sync}
       IMPORT_LOCK_WAIT_SECONDS: ${IMPORT_LOCK_WAIT_SECONDS:-60}
       PREVIEW_KEEP_HOURS: ${PREVIEW_KEEP_HOURS:-24}
+      MCP_TOKEN_MINUTES: ${MCP_TOKEN_MINUTES:-15}
       # php -S answers one request at a time unless it has more workers.
       PHP_CLI_SERVER_WORKERS: 4
     depends_on:

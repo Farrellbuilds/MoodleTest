@@ -1,0 +1,35 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use App\Database\Connection;
+use App\Database\DatabaseConfig;
+use App\Env;
+use App\Import\Importer;
+use App\Mcp\ImportTools;
+use App\Mcp\Server;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+// stdout carries only MCP messages, so PHP's own warnings must go to stderr.
+ini_set('display_errors', 'stderr');
+
+$env = getenv();
+
+try {
+    $tools = new ImportTools(
+        // A new connection for each tool call: if the database restarts, the next call still works.
+        static fn (): PDO => Connection::open(DatabaseConfig::fromEnv($env)),
+        static fn (): DateTimeImmutable => new DateTimeImmutable(),
+        // A new secret each run: tokens from an earlier run stop working, which only means "preview again".
+        bin2hex(random_bytes(32)),
+        Env::positiveInt($env, 'MCP_TOKEN_MINUTES', ImportTools::DEFAULT_TOKEN_MINUTES),
+        Env::positiveInt($env, 'IMPORT_LOCK_WAIT_SECONDS', Importer::DEFAULT_LOCK_WAIT_SECONDS),
+    );
+} catch (RuntimeException $e) {
+    fwrite(STDERR, $e->getMessage() . "\n");
+    exit(1);
+}
+
+(new Server($tools))->run(STDIN, STDOUT);

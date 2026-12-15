@@ -318,6 +318,29 @@ final class Staging
     }
 
     /**
+     * A short hash of what the import will do: every row's action, reason and changes, and every
+     * removal. Two comparisons of the same file give the same hash only if they agree on all of it.
+     * Call it after compareWithDatabase(). The text is built inside PostgreSQL, not in PHP's memory.
+     */
+    public function fingerprint(): string
+    {
+        return (string) $this->pdo->query(<<<'SQL'
+            SELECT encode(sha256(convert_to(
+                coalesce((
+                    SELECT string_agg(format('%s|%s|%s|%s', line, action, reason, changes), E'\n' ORDER BY line)
+                    FROM staging
+                ), '')
+                || E'\n--removals--\n'
+                || coalesce((
+                    SELECT string_agg(format('%s|%s', course_code, email), E'\n' ORDER BY course_code, email)
+                    FROM removal
+                ), ''),
+                'UTF8'
+            )), 'hex')
+            SQL)->fetchColumn();
+    }
+
+    /**
      * Writes the rows marked create or update to the enrolments table.
      * Call it only after compareWithDatabase(), inside the import's lock.
      */
