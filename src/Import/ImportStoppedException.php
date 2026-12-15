@@ -8,7 +8,8 @@ use RuntimeException;
 
 /**
  * The import stopped before writing anything, for a reason outside the file:
- * no enrolments table, or another import held the lock for too long.
+ * no enrolments table, another import held the lock for too long, or (in the API) the
+ * database changed since the preview.
  */
 final class ImportStoppedException extends RuntimeException
 {

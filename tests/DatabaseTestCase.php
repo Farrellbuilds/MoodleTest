@@ -28,7 +28,7 @@ abstract class DatabaseTestCase extends TestCase
         }
 
         $this->pdo = Connection::open(DatabaseConfig::fromEnv(self::testEnv()));
-        $this->pdo->exec('DROP TABLE IF EXISTS enrolments');
+        $this->pdo->exec('DROP TABLE IF EXISTS import_removals, import_rows, imports, enrolments');
     }
 
     /**

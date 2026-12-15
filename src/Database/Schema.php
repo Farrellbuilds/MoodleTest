@@ -26,5 +26,42 @@ final class Schema
                 UNIQUE (email, course_code)
             )
             SQL);
+
+        // The API's saved previews, so a page of rows can be read without checking the file again.
+        // The CLI never uses these tables.
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE IF NOT EXISTS imports (
+                id         uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+                file_name  text        NOT NULL,
+                header     jsonb       NOT NULL,
+                counts     jsonb       NOT NULL,
+                pauses     jsonb       NOT NULL,
+                created_at timestamptz NOT NULL DEFAULT now(),
+                applied_at timestamptz
+            )
+            SQL);
+
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE IF NOT EXISTS import_rows (
+                import_id  uuid    NOT NULL REFERENCES imports (id) ON DELETE CASCADE,
+                line       integer NOT NULL,
+                file_line  integer NOT NULL,
+                action     text    NOT NULL,
+                reason     text    NOT NULL,
+                errors     jsonb   NOT NULL,
+                raw_fields jsonb   NOT NULL,
+                changes    jsonb   NOT NULL,
+                PRIMARY KEY (import_id, line)
+            )
+            SQL);
+
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE IF NOT EXISTS import_removals (
+                import_id   uuid NOT NULL REFERENCES imports (id) ON DELETE CASCADE,
+                course_code text NOT NULL,
+                email       text NOT NULL,
+                PRIMARY KEY (import_id, course_code, email)
+            )
+            SQL);
     }
 }

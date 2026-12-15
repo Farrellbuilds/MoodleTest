@@ -54,10 +54,12 @@ final class Importer
      * Imports the file in one transaction: everything is written, or nothing is.
      *
      * @param Closure(string): void|null $notice receives messages such as "Waiting for another import"
+     * @param Closure(Staging): void|null $beforeWrite runs inside the lock, after the comparison and
+     *     before anything is written; it can throw ImportStoppedException to stop the import
      * @throws ImportFileException when the file as a whole cannot be imported
      * @throws ImportStoppedException when the import stops before writing
      */
-    public function apply(string $path, ?Closure $notice = null): ImportResult
+    public function apply(string $path, ?Closure $notice = null, ?Closure $beforeWrite = null): ImportResult
     {
         // Reading and checking the file can take seconds, and it does not need the lock.
         [$header, $staging] = $this->stage($path);
@@ -72,6 +74,10 @@ final class Importer
             // waited, this sees what it wrote.
             if (!$staging->compareWithDatabase()) {
                 throw new ImportStoppedException('The enrolments table does not exist. Run create-schema first.');
+            }
+
+            if ($beforeWrite !== null) {
+                $beforeWrite($staging);
             }
 
             $staging->saveRows();
