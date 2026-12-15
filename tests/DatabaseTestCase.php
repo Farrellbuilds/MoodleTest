@@ -52,6 +52,15 @@ abstract class DatabaseTestCase extends TestCase
             SQL)->execute([$email, $course, $role, $status]);
     }
 
+    /**
+     * @return list<string> "email course" for every stored enrolment
+     */
+    protected function enrolmentKeys(): array
+    {
+        return $this->pdo->query("SELECT email || ' ' || course_code FROM enrolments ORDER BY email, course_code")
+            ->fetchAll(PDO::FETCH_COLUMN);
+    }
+
     protected function countEnrolments(): int
     {
         return (int) $this->pdo->query('SELECT count(*) FROM enrolments')->fetchColumn();
