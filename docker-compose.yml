@@ -26,6 +26,7 @@ services:
       DB_USER: ${DB_USER:-sync}
       DB_PASSWORD: ${DB_PASSWORD:-sync}
       DB_NAME: ${DB_NAME:-sync}
+      IMPORT_LOCK_WAIT_SECONDS: ${IMPORT_LOCK_WAIT_SECONDS:-60}
     depends_on:
       db:
         condition: service_healthy

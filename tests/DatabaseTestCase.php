@@ -53,6 +53,29 @@ abstract class DatabaseTestCase extends TestCase
     }
 
     /**
+     * Runs bin/sync in its own process, as a person would from a terminal.
+     *
+     * @param list<string> $arguments
+     * @param array<string, string> $env
+     * @return array{int, string, string} exit code, stdout and stderr
+     */
+    protected function runSync(array $arguments, array $env): array
+    {
+        $process = proc_open(
+            [PHP_BINARY, __DIR__ . '/../bin/sync', ...$arguments],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            null,
+            $env,
+        );
+        self::assertIsResource($process);
+        $stdout = stream_get_contents($pipes[1]);
+        $stderr = stream_get_contents($pipes[2]);
+
+        return [proc_close($process), $stdout, $stderr];
+    }
+
+    /**
      * @return list<string> "email course" for every stored enrolment
      */
     protected function enrolmentKeys(): array
