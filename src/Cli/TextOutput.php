@@ -10,7 +10,7 @@ use App\Import\StagedRow;
 
 /**
  * Writes the result for a person to read: one line per row, then a summary,
- * the removals and the pauses (D11f).
+ * the removals and the pauses (DECISIONS.md: "The CLI").
  */
 final class TextOutput
 {

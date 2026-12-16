@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Import;
 
 /**
- * Removals that wait, because some rows could not be imported (D11e).
+ * Removals that wait, because some rows could not be imported (DECISIONS.md: "A broken row pauses removals").
  * Creates and updates still happen.
  */
 final readonly class Pause

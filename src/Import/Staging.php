@@ -28,14 +28,14 @@ final class Staging
     ];
 
     /**
-     * The stored enrolments that the file removes (D11): those in a course the file mentions
-     * that are not in the file, apart from those that a pause keeps (D11e).
+     * The stored enrolments that the file removes (DECISIONS.md: "Which missing enrolments are removed, and how"): those in a course the file mentions
+     * that are not in the file, apart from those that a pause keeps (DECISIONS.md: "A broken row pauses removals").
      * compareWithDatabase() saves them in the removal table; removals() lists that table,
      * and removeMissing() deletes what it lists.
      */
     private const string TO_REMOVE = <<<'SQL'
         stored.course_code IN (SELECT course_code FROM staging)
-        -- Any row of the file keeps its enrolment, even a skipped one (D11c).
+        -- Any row of the file keeps its enrolment, even a skipped one (DECISIONS.md: "A broken row pauses removals").
         AND NOT EXISTS (
             SELECT 1 FROM staging
             WHERE staging.email = stored.email AND staging.course_code = stored.course_code
@@ -129,7 +129,7 @@ final class Staging
     public function markRepeatsInFile(): void
     {
         // One person has one role per course. If the file gives two roles, we cannot tell
-        // which one is right, so every row of that enrolment is a conflict (D4).
+        // which one is right, so every row of that enrolment is a conflict (DECISIONS.md: "The same person in one course with two different roles").
         $this->pdo->exec(<<<'SQL'
             UPDATE staging
             SET action = 'conflict', reason = 'role_conflict_in_file'
@@ -144,7 +144,7 @@ final class Staging
             SQL);
 
         // The first row of each enrolment wins. A later row is stale when it is older
-        // than the first one, and a duplicate in every other case (D3).
+        // than the first one, and a duplicate in every other case (DECISIONS.md: "Duplicate rows in one file").
         $this->pdo->exec(<<<'SQL'
             UPDATE staging AS later
             SET action = 'skip',
@@ -166,8 +166,8 @@ final class Staging
     }
 
     /**
-     * Compares each remaining row with the stored enrolment of the same email and course (D8),
-     * and finds the stored enrolments that the file removes (D11).
+     * Compares each remaining row with the stored enrolment of the same email and course (DECISIONS.md: "A file row that is older than the stored enrolment"),
+     * and finds the stored enrolments that the file removes (DECISIONS.md: "Which missing enrolments are removed, and how").
      *
      * @return bool false when the enrolments table does not exist yet; every row is then a create
      */
@@ -254,7 +254,7 @@ final class Staging
     }
 
     /**
-     * Rows that could not be imported stop removals, at the narrowest scope we know (D11e):
+     * Rows that could not be imported stop removals, at the narrowest scope we know (DECISIONS.md: "A broken row pauses removals"):
      * the course when it is known, else the person when the email is valid, else the whole file.
      *
      * @return list<Pause> the whole file first, then courses, then people
@@ -283,7 +283,7 @@ final class Staging
     }
 
     /**
-     * Stored enrolments that are not in the file, in the courses the file mentions (D11),
+     * Stored enrolments that are not in the file, in the courses the file mentions (DECISIONS.md: "Which missing enrolments are removed, and how"),
      * apart from those that a pause keeps. Empty until compareWithDatabase() has run.
      *
      * @return Generator<int, Removal>

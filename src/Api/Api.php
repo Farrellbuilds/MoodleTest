@@ -189,7 +189,7 @@ final class Api
             throw new HttpError(409, 'The uploaded file is no longer kept. Upload it again.');
         }
 
-        // Compared inside the lock: any difference from the saved preview stops the import (Q-b).
+        // Compared inside the lock: any difference from the saved preview stops the import (DECISIONS.md: "How the API holds a preview, and when Apply is refused").
         $this->importer()->apply($file, beforeWrite: function () use ($id): void {
             $this->previews->claimForApply($id);
         });

@@ -30,7 +30,7 @@ final class RejectsWriter
                 continue;
             }
 
-            // Every problem with the row (D2). A row that only repeats another one has its reason.
+            // Every problem with the row (DECISIONS.md: "Checking each row"). A row that only repeats another one has its reason.
             $errors = $row->errors === []
                 ? $row->reason?->value
                 : implode('; ', array_map(static fn (RowError $error): string => $error->reason->value, $row->errors));
