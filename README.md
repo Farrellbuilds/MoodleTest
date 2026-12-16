@@ -209,4 +209,4 @@ docker compose exec api php -d memory_limit=128M -d auto_prepend_file=scripts/pe
 
 The generator always writes the same file for the same row count and seed (`generate-csv.php <rows> <seed>`).
 
-Built by Farrell Ionwyn Eduardo ([github.com/farrellion](https://github.com/farrellion)).
+Built by Farrell Ionwyn Eduardo ([github.com/Farrellbuilds](https://github.com/Farrellbuilds)).
